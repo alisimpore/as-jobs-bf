@@ -26,11 +26,12 @@ SOURCE = "emploisburkina.bf"
 SOURCES = [
     {"nom": "bfemploi.com", "base": "https://www.bfemploi.com",
      "listes": ["/emplois-annonces.html", "/", "/annonce-details-3946.html"], "lien": r"annonce-details-\d+\.html",
-     "filtre_liste": True, "filtre_page": False, "societe": "", "site_re": r"bf\s*emploi"},
+     "filtre_liste": True, "filtre_page": False, "societe": "", "site_re": r"bf\s*emploi",
+     "plan": "/sitemap.xml", "tri_id": True, "zone_pays": True},
     {"nom": "humanitairehub.com", "base": "https://humanitairehub.com",
      "listes": ["/offres-emploi/", "/offres-emploi/?pg=2", "/offres-emploi/?pg=3", "/offres-emploi/?pg=4",
                 "/offres-emploi/?pg=5", "/offres-emploi/?pg=6", "/offres-emploi/?pg=7"],
-     "lien": r"/emploi/[^/\"'\s?#]+/", "filtre_liste": True, "filtre_page": False, "societe": "", "societe_liste": True, "contrat_page": False,
+     "lien": r"/emploi/[^/\"'\s?#]+/", "filtre_liste": True, "filtre_page": False, "societe": "", "societe_liste": True, "contrat_page": False, "delai": 40,
      "site_re": r"humanitaire\s*hub"},
     {"nom": "criburkina.com", "base": "https://criburkina.com",
      "listes": ["/", "/?of=2", "/?of=3"], "lien": r"/offredetail/\d+",
@@ -42,7 +43,7 @@ SOURCES = [
      "site_re": r"ici[\s\-]*(?:pe|partenaire)"},
 ]
 ACTIVES = {"emploisburkina.bf"} | {c["nom"] for c in SOURCES}
-VERSION_COLLECTE = 3
+VERSION_COLLECTE = 4
 MAX_PAR_SOURCE = 10     # pages d'offres lues par source et par passage
 BURKINA_RE = re.compile(r"burkina|ouagadougou|bobo|koudougou|ouahigouya|banfora|fada|dédougou|dedougou|tenkodogo|kaya\b|gaoua|ziniar", re.I)
 UA = "AS-Jobs-BF/1.0 (+https://as-jobs.netlify.app; as.jobsbf@gmail.com)"
@@ -115,14 +116,20 @@ def autorise(url):
     return _robots[hote].can_fetch(UA, url)
 
 
-def telecharge(url):
+def telecharge(url, delai=DELAI):
     if not autorise(url):
         log("  refusé par robots.txt :", url)
         return None
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "fr"})
-        with urllib.request.urlopen(req, timeout=DELAI) as r:
-            return r.read().decode("utf-8", "replace")
+        for essai in (1, 2):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "fr"})
+                with urllib.request.urlopen(req, timeout=delai) as r:
+                    return r.read().decode("utf-8", "replace")
+            except (TimeoutError, urllib.error.URLError) as e:
+                if essai == 2 or not isinstance(getattr(e, "reason", e), TimeoutError) and "timed out" not in str(e):
+                    raise
+        return None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         log("  échec :", url, e)
         return None
@@ -142,6 +149,8 @@ class Page(HTMLParser):
         self.meta = {}
         self.titre_doc = ""
         self.h1 = ""
+        self.titres = []
+        self._tete = None
         self._ignore = 0
         self._in_title = False
         self._in_h1 = False
@@ -158,6 +167,8 @@ class Page(HTMLParser):
             self._in_title = True
         if tag == "h1":
             self._in_h1 = True
+        if tag in ("h2", "h3", "h4"):
+            self._tete = []
         if tag in self.BLOCS:
             self.txt.append("\n")
 
@@ -168,6 +179,11 @@ class Page(HTMLParser):
             self._in_title = False
         if tag == "h1":
             self._in_h1 = False
+        if tag in ("h2", "h3", "h4") and self._tete is not None:
+            t = re.sub(r"\s+", " ", "".join(self._tete)).strip()
+            if t:
+                self.titres.append(t)
+            self._tete = None
         if tag in self.BLOCS:
             self.txt.append("\n")
 
@@ -178,6 +194,8 @@ class Page(HTMLParser):
             self.titre_doc += data
         if self._in_h1:
             self.h1 += data
+        if self._tete is not None:
+            self._tete.append(data)
         self.txt.append(data)
 
     def lignes(self):
@@ -236,16 +254,17 @@ def analyse_offre(html_src, url, cfg=None):
     brut = p.meta.get("og:title") or p.h1.strip() or p.titre_doc.strip()
     site_re = cfg.get("site_re")
     if site_re and re.fullmatch(r"\W*(?:" + site_re + r")\W*", brut or "", re.I):  # titre de page = nom du site
-        brut = p.h1.strip() or cfg.get("ancre", "")
-        if re.fullmatch(r"\W*(?:" + site_re + r")\W*", brut or "", re.I):
-            brut = cfg.get("ancre", "")
+        generique = r"\W*(?:description|détails?|profil|missions?|présentation|contact|postuler|offres?|menu|accueil|résumé|informations?|critères|conditions|compétences|avantages|à propos|partager|recherche|filtres?|" + site_re + r")\W*"
+        brut = p.h1.strip()
+        if not brut or re.fullmatch(r"\W*(?:" + site_re + r")\W*", brut, re.I):
+            brut = next((t for t in p.titres if not re.fullmatch(generique, t, re.I) and 4 < len(t) < 160), "") or cfg.get("ancre", "")
     brut = re.sub(r"\s*[-–]\s*Offre d.emploi\b.*$", "", brut, flags=re.I).strip()
     brut = re.sub(r"\s*[|\-–]\s*(emplois?\s*burkina.*)$", "", brut, flags=re.I).strip()
     if cfg.get("site_re"):  # retire le nom du site à la fin du titre
         brut = re.sub(r"\s*[|\-–—:]\s*[^|\-–—:]{0,40}" + cfg["site_re"] + r".*$", "", brut, flags=re.I).strip()
     if not brut:
         return None
-    if re.match(r"^\s*(?:\d+\s+)?offres?\s+d.emploi", brut, re.I) or re.fullmatch(r"\W*(?:plusieurs\s+)?postes?\W*", brut, re.I):
+    if re.match(r"^\s*(?:\d+\s+)?offres?\s+d.emploi", brut, re.I) or re.fullmatch(r"\W*(?:plusieurs\s+)?postes?\W*|\W*(?:en savoir plus|voir l.offre|postuler)\W*", brut, re.I):
         return None
     tete = "\n".join(lignes[:80]).lower()
     if re.search(r"offre\s+(?:clôturée|cloturée|expirée|fermée|terminée)|poste\s+pourvu|candidatures?\s+(?:sont\s+)?(?:actuellement\s+)?(?:closes|clôturées|fermées)|\bclôturé\b", tete):
@@ -287,8 +306,15 @@ def analyse_offre(html_src, url, cfg=None):
     contrat = "Non précisé"
     m = re.search(r"Contrat\s*:?\s*([^\n]{2,45})", texte)
     zone = (m.group(1) if m else "") + " " + brut + " " + (cfg.get("carte", "")[:300] if cfg else "")
+    cle_titre = re.sub(r"\W+", " ", titre.lower())[:25].strip()
+    lignes_cle = [re.sub(r"\W+", " ", l.lower()) for l in lignes]
+    debut = next((k for k, l in enumerate(lignes_cle) if cle_titre and cle_titre in l and len(lignes[k]) <= len(titre) + 4),
+                 next((k for k, l in enumerate(lignes_cle) if cle_titre and cle_titre in l), 0))
     if cfg.get("contrat_page", True):  # le bloc « En bref » / les libellés sont en tête de page
-        zone += " " + texte[:1800]
+        if cfg.get("nom"):  # sites avec menu : on ne regarde que l'en-tête de l'offre, sous le titre
+            zone += " " + " ".join(lignes[debut: debut + 25])
+        else:
+            zone += " " + texte[:1800]
     for motif, nom in [(r"indétermin", "CDI"), (r"\bcdi\b", "CDI"), (r"détermin", "CDD"), (r"\bcdd\b", "CDD"),
                        (r"\bstage", "Stage"), (r"int[ée]rim", "Intérim"), (r"consultan|consultation", "Consultation"),
                        (r"temps partiel", "Temps partiel"), (r"temps plein", "Temps plein")]:
@@ -299,7 +325,10 @@ def analyse_offre(html_src, url, cfg=None):
     ville = "Burkina Faso"
     m = re.search(r"(?:Lieu de travail|Lieu|Ville|Localisation)\s*:?\s*([^\n,;|]{2,40})", texte)
     cible = m.group(1) if m else ""
-    zone_ville = (cible or texte[:2500]).lower().replace("-", " ")
+    if cfg.get("nom"):  # sites avec menu : on ne regarde que l'en-tête de l'offre
+        zone_ville = (cible or " ".join(lignes[debut: debut + 25])).lower().replace("-", " ")
+    else:
+        zone_ville = (cible or texte[:2500]).lower().replace("-", " ")
     for v in VILLES:
         if v.lower().replace("-", " ") in zone_ville:
             ville = v
@@ -323,8 +352,11 @@ def analyse_offre(html_src, url, cfg=None):
     if len(desc) > 280:
         desc = desc[:277].rsplit(" ", 1)[0] + "…"
 
-    return {"title": titre, "company": societe, "ville": ville, "secteur": secteur, "contrat": contrat,
-            "deadline": limite.isoformat() if limite else "", "desc": desc or titre, "url": url}
+    o = {"title": titre, "company": societe, "ville": ville, "secteur": secteur, "contrat": contrat,
+         "deadline": limite.isoformat() if limite else "", "desc": desc or titre, "url": url}
+    if cfg.get("zone_pays"):  # le pays figure dans l'en-tête de l'offre, juste sous le titre
+        o["_bf"] = bool(BURKINA_RE.search(" ".join(lignes[debut: debut + 15])))
+    return o
 
 
 # ------------------------------------------------------------------ découverte
@@ -363,7 +395,7 @@ def liens_liste(cfg):
     trouves, ordre = {}, []
     echecs = 0
     for chemin in cfg["listes"]:
-        src = telecharge(urllib.parse.urljoin(base + "/", chemin.lstrip("/")))
+        src = telecharge(urllib.parse.urljoin(base + "/", chemin.lstrip("/")), cfg.get("delai", DELAI))
         if not src:
             echecs += 1
             if echecs >= ECHECS_MAX:
@@ -373,16 +405,38 @@ def liens_liste(cfg):
                  for m in re.finditer(r"<a\b[^>]*?href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", src, re.S | re.I)]
         hrefs = [x for x in hrefs if motif.search(x[1])]
         log(f"  liste {chemin} : {len(src)} octets, {len(hrefs)} lien(s) d'offre")
+        if not hrefs:  # secours : adresses d'offres présentes ailleurs que dans un lien (script, données)
+            for m in re.finditer(r"[^\s\"'<>()]*?(?:" + cfg["lien"] + r")", src):
+                hrefs.append((m.start(), m.group(0), None))
+            if hrefs:
+                log(f"    secours : {len(hrefs)} adresse(s) trouvée(s) dans le code de la page")
+            else:
+                exemples = [h for h in re.findall(r"href=[\"']([^\"']+)[\"']", src) if len(h) > 8][:6]
+                log("    aucun lien reconnu ; exemples de liens de la page :", exemples)
         for k, (pos, h, ancre) in enumerate(hrefs):
             fin = hrefs[k + 1][0] if k + 1 < len(hrefs) else pos + 1500
-            carte = texte_brut(src[pos:min(fin, pos + 3000)])
+            carte = "" if ancre is None else texte_brut(src[pos:min(fin, pos + 3000)])
+            ancre = ancre or ""
             url = (base + h if h.startswith("/") and not h.startswith("//") else urllib.parse.urljoin(base + "/", h)).split("#")[0]
             if url not in trouves:
                 trouves[url] = ["", ""]
                 ordre.append(url)
             trouves[url][0] += " " + carte
-            if len(ancre) > len(trouves[url][1]):
+            if len(ancre) > len(trouves[url][1]) and not re.fullmatch(r"\W*(?:en savoir plus|voir(?: l.offre| plus)?|lire(?: la suite| plus)?|postuler|détails?|plus|consulter|découvrir)\W*", ancre, re.I):
                 trouves[url][1] = ancre
+    if not ordre and cfg.get("plan"):  # dernier recours : le plan du site
+        plan = telecharge(base + cfg["plan"], cfg.get("delai", DELAI))
+        adresses = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", plan or "")
+        for fils in [x for x in adresses if x.endswith(".xml")][:3]:
+            sous = telecharge(fils, cfg.get("delai", DELAI))
+            adresses += re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sous or "")
+        for u in adresses:
+            if motif.search(u) and u not in trouves:
+                trouves[u] = ["", ""]
+                ordre.append(u)
+        log(f"  plan du site : {len(ordre)} adresse(s) d'offre")
+    if cfg.get("tri_id"):
+        ordre.sort(key=lambda u: -int((re.findall(r"\d+", u) or ["0"])[-1]))
     return [(u, trouves[u][0], trouves[u][1]) for u in ordre]
 
 
@@ -396,13 +450,13 @@ def collecte_source(cfg, connues, ignores, auj):
         log(f"[{cfg['nom']}] aucune offre repérée (site injoignable ou page différente).")
         return []
     if cfg.get("filtre_liste"):
-        liens = [x for x in liens if BURKINA_RE.search(x[1])]
+        liens = [x for x in liens if BURKINA_RE.search(x[1]) or (cfg.get("zone_pays") and not x[1].strip())]
     cartes = {u: (t, an) for u, t, an in liens}
     candidats = [u for u, _, _ in liens if u not in connues][:MAX_PAR_SOURCE]
     log(f"[{cfg['nom']}] {len(liens)} offre(s) pour le Burkina repérée(s), {len(candidats)} nouvelle(s) à lire.")
     nouvelles, echecs = [], 0
     for url in candidats:
-        src = telecharge(url)
+        src = telecharge(url, cfg.get("delai", DELAI))
         if not src:
             echecs += 1
             if echecs >= ECHECS_MAX:
@@ -416,6 +470,10 @@ def collecte_source(cfg, connues, ignores, auj):
             log("  page ignorée :", url, e)
             ignores.append(url)
             continue
+        if o and cfg.get("zone_pays") and not o.pop("_bf", False):
+            o = None  # l'en-tête de la page ne cite pas le Burkina
+        elif o:
+            o.pop("_bf", None)
         if not o or not est_vraie_offre(o) or (cfg.get("filtre_page") and not est_burkina(o)):
             ignores.append(url)
             continue
