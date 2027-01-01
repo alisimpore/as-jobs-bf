@@ -297,6 +297,7 @@ def analyse_offre(html_src, url, cfg=None):
                 break
         cut = re.search(BURKINA_RE.pattern + r"|\bJ-\d+", reste, re.I)
         cand = re.sub(r"[^\w)\].&'’]+$", "", (reste[:cut.start()] if cut else "").strip(" ,-·|"))
+        cand = nettoie_societe(cand)
         if 2 <= len(cand) <= 60:
             societe = cand
     titre = titre[:1].upper() + titre[1:]
@@ -384,6 +385,13 @@ def ids_offres():
             if sous:
                 trouves.update(int(i) for i in re.findall(r"/post/(\d+)", sous))
     return sorted(trouves, reverse=True)
+
+
+def nettoie_societe(s):
+    """Retire les étiquettes collées au nom (« Nouveau », 📍 lieu…)."""
+    s = re.split(r"[📍⏰]", s or "")[0]
+    s = re.sub(r"^(?:Nouveau|Nouvelle|Urgent)\s+", "", s.strip(), flags=re.I)
+    return s.strip(" ,-·|")
 
 
 def texte_brut(fragment):
@@ -586,6 +594,9 @@ def main():
 
     manuelles = [o for o in offres if not o.get("auto") and garder_manuelle(o, auj)]
     anciennes = [o for o in offres if o.get("auto") and active(o, auj) and est_vraie_offre(o)]
+    for o in anciennes:  # corrige les noms déjà enregistrés
+        if o.get("company"):
+            o["company"] = nettoie_societe(o["company"]) or o["company"]
     ignores = list(data.get("ignores", []))
     connues = {o["url"] for o in offres if o.get("url")} | set(ignores)
 
