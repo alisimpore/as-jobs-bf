@@ -539,13 +539,17 @@ def est_vraie_offre(o):
 
 
 def cle_doublon(o):
-    t = re.sub(r"[^a-z0-9]+", " ", (o.get("title") or "").lower()).strip()
+    t = (o.get("title") or "").lower()
+    t = re.sub(r"\(?\b(?:f\s*/\s*h|h\s*/\s*f|m\s*/\s*f|f\s*/\s*m)\b\)?", " ", t)  # (F/H), (H/F)…
+    t = re.sub(r"\((?:e|e\)|ère|trice|se|h|f)\)", "", t)
+    t = re.sub(r"[^a-z0-9]+", " ", t).strip()
     c = re.sub(r"[^a-z0-9]+", " ", (o.get("company") or "").lower()).split()
     return t + "|" + (c[0] if c else "")
 
 
 def sans_doublons(liste):
     vus, out, rejetees = set(), [], []
+    liste = sorted(liste, key=lambda o: 0 if o.get("deadline") else 1)  # à doublon égal, on garde l'offre datée
     for o in liste:
         k = cle_doublon(o)
         if k in vus:
