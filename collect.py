@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Met à jour offres.json avec les offres récentes d'emploisburkina.bf.
+"""Met à jour offres.json avec les offres récentes de plusieurs sites d'emploi du Burkina Faso.
+
+Sources : emploisburkina.bf, bfemploi.com, humanitairehub.com, criburkina.com, ici-pe.com.
 
 - Les offres ajoutées à la main (sans "auto": true) ne sont jamais modifiées.
 - Les offres collectées sont marquées "auto": true et retirées une fois expirées.
@@ -18,13 +20,37 @@ from html.parser import HTMLParser
 
 BASE = "https://emploisburkina.bf"
 SOURCE = "emploisburkina.bf"
+# Chaque source : où lire la liste des offres, comment reconnaître un lien d'offre, et comment filtrer.
+#   filtre_liste : ne garde que les cartes de la liste qui parlent du Burkina (sites internationaux)
+#   filtre_page  : vérifie sur la page de l'offre qu'une ville du Burkina est citée
+SOURCES = [
+    {"nom": "bfemploi.com", "base": "https://www.bfemploi.com",
+     "listes": ["/emplois-annonces.html", "/"], "lien": r"/annonce-details-\d+\.html",
+     "filtre_liste": True, "filtre_page": False, "societe": "", "site_re": r"bf\s*emploi"},
+    {"nom": "humanitairehub.com", "base": "https://humanitairehub.com",
+     "listes": ["/offres-emploi/", "/offres-emploi/?pg=2", "/offres-emploi/?pg=3", "/offres-emploi/?pg=4",
+                "/offres-emploi/?pg=5", "/offres-emploi/?pg=6", "/offres-emploi/?pg=7"],
+     "lien": r"/emploi/[^/\"'\s?#]+/", "filtre_liste": True, "filtre_page": False, "societe": "",
+     "site_re": r"humanitaire\s*hub"},
+    {"nom": "criburkina.com", "base": "https://criburkina.com",
+     "listes": ["/", "/?of=2", "/?of=3"], "lien": r"/offredetail/\d+",
+     "filtre_liste": False, "filtre_page": False, "societe": "CRI Burkina (cabinet de recrutement)",
+     "site_re": r"cri\s*burkina"},
+    {"nom": "ici-pe.com", "base": "https://www.ici-pe.com",
+     "listes": ["/jobs/", "/postes/", "/"], "lien": r"/poste/[^/\"'\s?#]+/",
+     "filtre_liste": False, "filtre_page": True, "societe": "ICI Partenaire Entreprises (cabinet de recrutement)",
+     "site_re": r"ici[\s\-]*(?:pe|partenaire)"},
+]
+ACTIVES = {"emploisburkina.bf"} | {c["nom"] for c in SOURCES}
+MAX_PAR_SOURCE = 10     # pages d'offres lues par source et par passage
+BURKINA_RE = re.compile(r"burkina|ouagadougou|bobo|koudougou|ouahigouya|banfora|fada|dédougou|dedougou|tenkodogo|kaya\b|gaoua|ziniar", re.I)
 UA = "AS-Jobs-BF/1.0 (+https://as-jobs.netlify.app; as.jobsbf@gmail.com)"
 FICHIER = "offres.json"
 MAX_PAGES = 20          # pages d'offres lues par passage
 PAUSE = 2.5             # secondes entre deux requêtes
 DELAI = 12              # secondes d'attente maximale par page
 ECHECS_MAX = 4          # arrêt après autant d'échecs de suite (site lent ou qui bloque)
-IGNORES_MAX = 600       # nombre d'adresses déjà vues gardées en mémoire
+IGNORES_MAX = 1500       # nombre d'adresses déjà vues gardées en mémoire
 AGE_MAX_SANS_DATE = 45  # jours
 GARDER_EXPIREES = 30    # jours (offres manuelles expirées)
 
@@ -70,20 +96,22 @@ def log(*a):
 
 
 # ------------------------------------------------------------------ réseau
-_robots = None
+_robots = {}
 
 
 def autorise(url):
-    global _robots
-    if _robots is None:
-        _robots = urllib.robotparser.RobotFileParser()
+    u = urllib.parse.urlsplit(url)
+    hote = u.scheme + "://" + u.netloc
+    if hote not in _robots:
+        rp = urllib.robotparser.RobotFileParser()
         try:
-            req = urllib.request.Request(BASE + "/robots.txt", headers={"User-Agent": UA})
+            req = urllib.request.Request(hote + "/robots.txt", headers={"User-Agent": UA})
             with urllib.request.urlopen(req, timeout=DELAI) as r:
-                _robots.parse(r.read().decode("utf-8", "replace").splitlines())
+                rp.parse(r.read().decode("utf-8", "replace").splitlines())
         except Exception:
-            _robots.parse([])  # pas de robots.txt lisible : on autorise
-    return _robots.can_fetch(UA, url)
+            rp.parse([])  # pas de robots.txt lisible : on autorise
+        _robots[hote] = rp
+    return _robots[hote].can_fetch(UA, url)
 
 
 def telecharge(url):
@@ -197,7 +225,8 @@ def secteur_depuis(texte):
     return "Autres secteurs"
 
 
-def analyse_offre(html_src, url):
+def analyse_offre(html_src, url, cfg=None):
+    cfg = cfg or {}
     p = Page()
     p.feed(html_src)
     lignes = p.lignes()
@@ -205,21 +234,32 @@ def analyse_offre(html_src, url):
 
     brut = p.meta.get("og:title") or p.h1.strip() or p.titre_doc.strip()
     brut = re.sub(r"\s*[|\-–]\s*(emplois?\s*burkina.*)$", "", brut, flags=re.I).strip()
+    if cfg.get("site_re"):  # retire le nom du site à la fin du titre
+        brut = re.sub(r"\s*[|\-–—:]\s*[^|\-–—:]{0,40}" + cfg["site_re"] + r".*$", "", brut, flags=re.I).strip()
     if not brut:
+        return None
+    if re.match(r"^\s*(?:\d+\s+)?offres?\s+d.emploi", brut, re.I):
+        return None
+    tete = "\n".join(lignes[:80]).lower()
+    if re.search(r"offre\s+(?:clôturée|cloturée|expirée|fermée|terminée)|poste\s+pourvu|candidatures?\s+(?:closes|clôturées)|\bclôturé\b", tete):
         return None
     m = re.match(r"^(.*?)\s+recrute(?:nt)?\s+(?:un\(e\)|une|un|des|deux|trois|quatre|cinq|\d+)?\s*(.+)$", brut, re.I)
     if m and len(m.group(1)) > 1:
         societe, titre = m.group(1).strip(), m.group(2).strip()
     else:
         societe, titre = "", brut
-        m2 = re.search(r"(?:Entreprise|Société|Employeur)\s*:?\s*([^\n|]{2,60})", texte)
-        if m2:
+        m2 = re.search(r"(?<![A-Za-zéû])(?:Entreprise|Société|Employeur|Organisation|Organisme|Structure|Recruteur)\s*:\s*([^\n|]{2,60})", texte)
+        if m2 and not re.match(r"^(?:recrut|recherch|:)", m2.group(1).strip(), re.I):
             societe = m2.group(1).strip()
+    if re.search(r"partenaire entreprises", brut, re.I):  # titres du cabinet ICI-PE : « … (76) – Poste »
+        m3 = re.search(r"^.*(?:\(\d{2,3}\)|[–—])\s*(?:un(?:e)?\s+)?(.{5,})$", brut)
+        if m3:
+            titre = m3.group(1).strip()
     titre = titre[:1].upper() + titre[1:]
-    societe = societe or "Non précisé"
+    societe = societe or cfg.get("societe") or "Non précisé"
 
     limite = None
-    m = re.search(r"date\s+limite[^0-9\n]{0,40}?((?:\d{1,2}(?:er)?\s+[a-zéèêûôîàç]+\.?\s+\d{4})|(?:\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4}))", texte, re.I)
+    m = re.search(r"(?:date\s+limite|date\s+de\s+cl[ôo]ture|cl[ôo]ture|expire\s+le|avant\s+le|dépôt\s+des\s+candidatures)[^0-9\n]{0,40}?((?:\d{1,2}(?:er)?\s+[a-zéèêûôîàç]+\.?\s+\d{4})|(?:\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4}))", texte, re.I)
     if m:
         limite = date_fr(m.group(1))
 
@@ -236,8 +276,9 @@ def analyse_offre(html_src, url):
     ville = "Burkina Faso"
     m = re.search(r"(?:Lieu de travail|Lieu|Ville|Localisation)\s*:?\s*([^\n,;|]{2,40})", texte)
     cible = m.group(1) if m else ""
+    zone_ville = (cible or texte[:2500]).lower().replace("-", " ")
     for v in VILLES:
-        if v.lower() in (cible or texte[:2500]).lower():
+        if v.lower().replace("-", " ") in zone_ville:
             ville = v
             break
 
@@ -279,6 +320,84 @@ def ids_offres():
             if sous:
                 trouves.update(int(i) for i in re.findall(r"/post/(\d+)", sous))
     return sorted(trouves, reverse=True)
+
+
+def texte_brut(fragment):
+    t = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", fragment, flags=re.S | re.I)
+    t = re.sub(r"<[^>]+>", " ", t)
+    return re.sub(r"\s+", " ", html_unescape(t)).strip()
+
+
+def html_unescape(s):
+    import html
+    return html.unescape(s)
+
+
+def liens_liste(cfg):
+    """Adresses d'offres trouvées sur les pages de liste d'une source, avec le texte de leur carte."""
+    base = cfg["base"]
+    motif = re.compile(cfg["lien"])
+    trouves, ordre = {}, []
+    echecs = 0
+    for chemin in cfg["listes"]:
+        src = telecharge(urllib.parse.urljoin(base + "/", chemin.lstrip("/")))
+        if not src:
+            echecs += 1
+            if echecs >= ECHECS_MAX:
+                break
+            continue
+        hrefs = [(m.start(), m.group(1)) for m in re.finditer(r"href=[\"']([^\"']+)[\"']", src)]
+        hrefs = [(pos, h) for pos, h in hrefs if motif.search(h)]
+        for k, (pos, h) in enumerate(hrefs):
+            fin = hrefs[k + 1][0] if k + 1 < len(hrefs) else pos + 1500
+            carte = texte_brut(src[pos:min(fin, pos + 3000)])
+            url = (base + h if h.startswith("/") and not h.startswith("//") else urllib.parse.urljoin(base + "/", h)).split("#")[0]
+            if url not in trouves:
+                trouves[url] = ""
+                ordre.append(url)
+            trouves[url] += " " + carte
+    return [(u, trouves[u]) for u in ordre]
+
+
+def est_burkina(o):
+    return o["ville"] != "Burkina Faso" or bool(BURKINA_RE.search(o["title"] + " " + o["desc"]))
+
+
+def collecte_source(cfg, connues, ignores, auj):
+    liens = liens_liste(cfg)
+    if not liens:
+        log(f"[{cfg['nom']}] aucune offre repérée (site injoignable ou page différente).")
+        return []
+    if cfg.get("filtre_liste"):
+        liens = [(u, t) for u, t in liens if BURKINA_RE.search(t)]
+    candidats = [u for u, _ in liens if u not in connues][:MAX_PAR_SOURCE]
+    log(f"[{cfg['nom']}] {len(liens)} offre(s) pour le Burkina repérée(s), {len(candidats)} nouvelle(s) à lire.")
+    nouvelles, echecs = [], 0
+    for url in candidats:
+        src = telecharge(url)
+        if not src:
+            echecs += 1
+            if echecs >= ECHECS_MAX:
+                log("  trop d'échecs de suite : arrêt pour cette source.")
+                break
+            continue
+        echecs = 0
+        try:
+            o = analyse_offre(src, url, cfg)
+        except Exception as e:
+            log("  page ignorée :", url, e)
+            ignores.append(url)
+            continue
+        if not o or not est_vraie_offre(o) or (cfg.get("filtre_page") and not est_burkina(o)):
+            ignores.append(url)
+            continue
+        if o["deadline"] and dt.date.fromisoformat(o["deadline"]) < auj:
+            ignores.append(url)
+            continue
+        o.update({"added": auj.isoformat(), "source": cfg["nom"], "auto": True})
+        nouvelles.append(o)
+        log("  +", o["title"], "|", o["company"], "|", o["ville"], "|", o["contrat"], "|", o["deadline"] or "sans date")
+    return nouvelles
 
 
 # ------------------------------------------------------------------ fusion
@@ -342,8 +461,38 @@ def main():
     ignores = list(data.get("ignores", []))
     connues = {o["url"] for o in offres if o.get("url")} | set(ignores)
 
-    ids = ids_offres()
     nouvelles = []
+    if "emploisburkina.bf" in ACTIVES:
+        nouvelles += collecte_emploisburkina(connues, ignores, auj)
+    for cfg in SOURCES:
+        if cfg["nom"] in ACTIVES:
+            try:
+                nouvelles += collecte_source(cfg, connues, ignores, auj)
+            except Exception as e:  # une source en panne ne doit pas bloquer les autres
+                log(f"[{cfg['nom']}] erreur : {e}")
+
+    automatiques, doublons = sans_doublons(nouvelles + anciennes)
+    ignores += [u for u in doublons if u and u not in ignores]
+    resultat = automatiques + manuelles
+    ignores = ignores[-IGNORES_MAX:]
+    apres = json.dumps([resultat, ignores], ensure_ascii=False, sort_keys=True)
+    avant = json.dumps([offres, list(data.get("ignores", []))], ensure_ascii=False, sort_keys=True)
+    if apres == avant:
+        log("Aucun changement.")
+        return 0
+    data["offres"] = resultat
+    data["ignores"] = ignores
+    data["updated"] = auj.isoformat()
+    with open(FICHIER, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    log(f"offres.json mis à jour : {len(automatiques)} offre(s) collectée(s), {len(resultat)} au total.")
+    return 0
+
+
+def collecte_emploisburkina(connues, ignores, auj):
+    nouvelles = []
+    ids = ids_offres()
     if ids is None:
         log("Site injoignable : aucune nouvelle offre lue, offres existantes conservées.")
     else:
@@ -375,28 +524,24 @@ def main():
             o.update({"added": auj.isoformat(), "source": SOURCE, "auto": True})
             nouvelles.append(o)
             log("  +", o["title"], "|", o["company"], "|", o["ville"], "|", o["contrat"], "|", o["deadline"] or "sans date")
-
-    automatiques, doublons = sans_doublons(nouvelles + anciennes)
-    ignores += [u for u in doublons if u and u not in ignores]
-    resultat = automatiques + manuelles
-    ignores = ignores[-IGNORES_MAX:]
-    apres = json.dumps([resultat, ignores], ensure_ascii=False, sort_keys=True)
-    avant = json.dumps([offres, list(data.get("ignores", []))], ensure_ascii=False, sort_keys=True)
-    if apres == avant:
-        log("Aucun changement.")
-        return 0
-    data["offres"] = resultat
-    data["ignores"] = ignores
-    data["updated"] = auj.isoformat()
-    with open(FICHIER, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    log(f"offres.json mis à jour : {len(automatiques)} offre(s) collectée(s), {len(resultat)} au total.")
-    return 0
+    return nouvelles
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:  # pour les essais : python collect.py http://localhost:8790
-        BASE = sys.argv[1].rstrip("/")
-        PAUSE = 0
+    # essais : python collect.py emploisburkina.bf=http://localhost:8790 bfemploi.com=http://localhost:8790/bf
+    # (seules les sources nommées sont alors lues ; sans argument, toutes les sources le sont)
+    essais = [x for x in sys.argv[1:] if "=" in x]
+    if essais:
+        ACTIVES = set()
+    for arg in essais:
+        if True:
+            nom, adresse = arg.split("=", 1)
+            adresse = adresse.rstrip("/")
+            ACTIVES.add(nom)
+            PAUSE = 0
+            if nom == "emploisburkina.bf":
+                BASE = adresse
+            for cfg in SOURCES:
+                if cfg["nom"] == nom:
+                    cfg["base"] = adresse
     sys.exit(main())
