@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Met à jour offres.json avec les offres récentes de plusieurs sites d'emploi du Burkina Faso.
 
-Sources : emploisburkina.bf, bfemploi.com, humanitairehub.com, criburkina.com, ici-pe.com.
+Sources : emploisburkina.bf, humanitairehub.com, criburkina.com, ici-pe.com.
+(bfemploi.com n'est pas lu : le site affiche une page de contrôle « Un instant, s'il vous plaît… » aux robots.)
 
 - Les offres ajoutées à la main (sans "auto": true) ne sont jamais modifiées.
 - Les offres collectées sont marquées "auto": true et retirées une fois expirées.
@@ -24,15 +25,10 @@ SOURCE = "emploisburkina.bf"
 #   filtre_liste : ne garde que les cartes de la liste qui parlent du Burkina (sites internationaux)
 #   filtre_page  : vérifie sur la page de l'offre qu'une ville du Burkina est citée
 SOURCES = [
-    {"nom": "bfemploi.com", "base": "https://www.bfemploi.com",
-     "listes": ["/emplois-annonces.html", "/", "/annonce-details-3946.html"], "lien": r"annonce-details-\d+\.html",
-     "filtre_liste": True, "filtre_page": False, "societe": "", "site_re": r"bf\s*emploi",
-     "plan": "/sitemap.xml", "tri_id": True, "zone_pays": True,
-     "sonde": ("/annonce-details-{id}.html", 3946)},
     {"nom": "humanitairehub.com", "base": "https://humanitairehub.com",
      "listes": ["/offres-emploi/", "/offres-emploi/?pg=2", "/offres-emploi/?pg=3", "/offres-emploi/?pg=4",
                 "/offres-emploi/?pg=5", "/offres-emploi/?pg=6", "/offres-emploi/?pg=7"],
-     "lien": r"/emploi/[^/\"'\s?#]+/", "filtre_liste": True, "filtre_page": False, "societe": "", "societe_liste": True, "contrat_page": False, "delai": 40,
+     "lien": r"/emploi/[^/\"'\s?#]+/", "filtre_liste": True, "filtre_page": False, "societe": "", "societe_liste": True, "contrat_page": False, "delai": 25,
      "site_re": r"humanitaire\s*hub"},
     {"nom": "criburkina.com", "base": "https://criburkina.com",
      "listes": ["/", "/?of=2", "/?of=3"], "lien": r"/offredetail/\d+",
@@ -44,7 +40,7 @@ SOURCES = [
      "site_re": r"ici[\s\-]*(?:pe|partenaire)"},
 ]
 ACTIVES = {"emploisburkina.bf"} | {c["nom"] for c in SOURCES}
-VERSION_COLLECTE = 5
+VERSION_COLLECTE = 6
 MAX_PAR_SOURCE = 10     # pages d'offres lues par source et par passage
 BURKINA_RE = re.compile(r"burkina|ouagadougou|bobo|koudougou|ouahigouya|banfora|fada|dédougou|dedougou|tenkodogo|kaya\b|gaoua|ziniar", re.I)
 UA = "AS-Jobs-BF/1.0 (+https://as-jobs.netlify.app; as.jobsbf@gmail.com)"
@@ -327,8 +323,9 @@ def analyse_offre(html_src, url, cfg=None):
             zone += " " + " ".join(lignes[debut: debut + 25])
         else:
             zone += " " + texte[:1800]
-    for motif, nom in [(r"indétermin", "CDI"), (r"\bcdi\b", "CDI"), (r"détermin", "CDD"), (r"\bcdd\b", "CDD"),
-                       (r"\bstage", "Stage"), (r"int[ée]rim", "Intérim"), (r"consultan|consultation", "Consultation"),
+    for motif, nom in [(r"indétermin", "CDI"), (r"durée\s+déterminée|\bcdd\b", "CDD"), (r"\bcdi\b", "CDI"),
+                       (r"\bstage", "Stage"), (r"contrat\s+d.int[ée]rim|mission\s+d.int[ée]rim|int[ée]rimaire", "Intérim"),
+                       (r"consultan|consultation", "Consultation"),
                        (r"temps partiel", "Temps partiel"), (r"temps plein", "Temps plein")]:
         if re.search(motif, zone, re.I):
             contrat = nom
@@ -410,7 +407,7 @@ def liens_liste(cfg):
         src = telecharge(urllib.parse.urljoin(base + "/", chemin.lstrip("/")), cfg.get("delai", DELAI))
         if not src:
             echecs += 1
-            if echecs >= ECHECS_MAX:
+            if echecs >= 2:  # le site ne répond pas : inutile d'insister
                 break
             continue
         hrefs = [(m.start(), m.group(1), texte_brut(m.group(2)))
@@ -582,7 +579,7 @@ def main():
     avant = json.dumps([offres, list(data.get("ignores", [])), data.get("collecte")], ensure_ascii=False, sort_keys=True)
     if (data.get("collecte") or 0) < VERSION_COLLECTE:
         # nouvelle version du collecteur : on relit les offres des sources récentes avec les règles corrigées
-        refaire = {"criburkina.com", "ici-pe.com", "humanitairehub.com", "bfemploi.com"}
+        refaire = {"bfemploi.com"}
         offres = [o for o in offres if not (o.get("auto") and o.get("source") in refaire)]
         data["ignores"] = [u for u in data.get("ignores", []) if not any(h in u for h in refaire)]
         data["collecte"] = VERSION_COLLECTE
