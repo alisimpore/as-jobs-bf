@@ -27,7 +27,8 @@ SOURCES = [
     {"nom": "bfemploi.com", "base": "https://www.bfemploi.com",
      "listes": ["/emplois-annonces.html", "/", "/annonce-details-3946.html"], "lien": r"annonce-details-\d+\.html",
      "filtre_liste": True, "filtre_page": False, "societe": "", "site_re": r"bf\s*emploi",
-     "plan": "/sitemap.xml", "tri_id": True, "zone_pays": True},
+     "plan": "/sitemap.xml", "tri_id": True, "zone_pays": True,
+     "sonde": ("/annonce-details-{id}.html", 3946)},
     {"nom": "humanitairehub.com", "base": "https://humanitairehub.com",
      "listes": ["/offres-emploi/", "/offres-emploi/?pg=2", "/offres-emploi/?pg=3", "/offres-emploi/?pg=4",
                 "/offres-emploi/?pg=5", "/offres-emploi/?pg=6", "/offres-emploi/?pg=7"],
@@ -43,7 +44,7 @@ SOURCES = [
      "site_re": r"ici[\s\-]*(?:pe|partenaire)"},
 ]
 ACTIVES = {"emploisburkina.bf"} | {c["nom"] for c in SOURCES}
-VERSION_COLLECTE = 4
+VERSION_COLLECTE = 5
 MAX_PAR_SOURCE = 10     # pages d'offres lues par source et par passage
 BURKINA_RE = re.compile(r"burkina|ouagadougou|bobo|koudougou|ouahigouya|banfora|fada|dédougou|dedougou|tenkodogo|kaya\b|gaoua|ziniar", re.I)
 UA = "AS-Jobs-BF/1.0 (+https://as-jobs.netlify.app; as.jobsbf@gmail.com)"
@@ -284,11 +285,22 @@ def analyse_offre(html_src, url, cfg=None):
     if titre.isupper():  # titres tout en majuscules (ICI-PE) : « UN INGENIEUR D'AFFAIRE (H/F) »
         titre = re.sub(r"^(?:un|une)\s+", "", titre, flags=re.I).capitalize()
     if not societe and cfg.get("societe_liste") and cfg.get("carte"):
-        carte, ancre = cfg["carte"], cfg.get("ancre") or titre
-        i = carte.find(ancre)
-        reste = carte[i + len(ancre):] if i >= 0 else ""
+        carte = cfg["carte"]
+        reste = ""
+        bas = carte.lower()
+        for repere in (titre, cfg.get("ancre") or ""):
+            if not repere:
+                continue
+            i = bas.find(repere.lower())
+            if i >= 0:
+                reste = carte[i + len(repere):]
+                break
+            i = bas.find(repere[:25].lower())
+            if i >= 0:
+                reste = carte[i + 25:]
+                break
         cut = re.search(BURKINA_RE.pattern + r"|\bJ-\d+", reste, re.I)
-        cand = (reste[:cut.start()] if cut else "").strip(" ,-·|")
+        cand = re.sub(r"[^\w)\].&'’]+$", "", (reste[:cut.start()] if cut else "").strip(" ,-·|"))
         if 2 <= len(cand) <= 60:
             societe = cand
     titre = titre[:1].upper() + titre[1:]
@@ -424,7 +436,7 @@ def liens_liste(cfg):
             trouves[url][0] += " " + carte
             if len(ancre) > len(trouves[url][1]) and not re.fullmatch(r"\W*(?:en savoir plus|voir(?: l.offre| plus)?|lire(?: la suite| plus)?|postuler|détails?|plus|consulter|découvrir)\W*", ancre, re.I):
                 trouves[url][1] = ancre
-    if not ordre and cfg.get("plan"):  # dernier recours : le plan du site
+    if len(ordre) < 5 and cfg.get("plan"):  # dernier recours : le plan du site
         plan = telecharge(base + cfg["plan"], cfg.get("delai", DELAI))
         adresses = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", plan or "")
         for fils in [x for x in adresses if x.endswith(".xml")][:3]:
@@ -453,10 +465,27 @@ def collecte_source(cfg, connues, ignores, auj):
         liens = [x for x in liens if BURKINA_RE.search(x[1]) or (cfg.get("zone_pays") and not x[1].strip())]
     cartes = {u: (t, an) for u, t, an in liens}
     candidats = [u for u, _, _ in liens if u not in connues][:MAX_PAR_SOURCE]
+    if cfg.get("sonde") and len(candidats) < MAX_PAR_SOURCE:
+        # pages de liste vides (site dynamique) : les annonces sont numérotées, on essaie les numéros récents
+        modele, depart = cfg["sonde"]
+        motif_id = re.compile(re.escape(modele).replace(r"\{id\}", r"(\d+)"))
+        deja = [int(m.group(1)) for u in connues for m in [motif_id.search(u)] if m and cfg["base"] in u]
+        haut = max(deja + [depart])
+        ids = list(range(haut + 8, haut, -1)) + list(range(haut, haut - 35, -1))
+        for i in ids:
+            u = cfg["base"] + modele.replace("{id}", str(i))
+            if u not in connues and u not in candidats:
+                candidats.append(u)
+        log(f"  sondage des numéros d'annonce autour de {haut}")
     log(f"[{cfg['nom']}] {len(liens)} offre(s) pour le Burkina repérée(s), {len(candidats)} nouvelle(s) à lire.")
-    nouvelles, echecs = [], 0
+    nouvelles, echecs, essais = [], 0, 0
     for url in candidats:
+        if len(nouvelles) >= MAX_PAR_SOURCE or essais >= 30:
+            break
+        essais += 1
         src = telecharge(url, cfg.get("delai", DELAI))
+        if not src and cfg.get("sonde"):
+            continue  # numéro inexistant : normal, on passe au suivant
         if not src:
             echecs += 1
             if echecs >= ECHECS_MAX:
@@ -465,21 +494,27 @@ def collecte_source(cfg, connues, ignores, auj):
             continue
         echecs = 0
         try:
-            o = analyse_offre(src, url, dict(cfg, carte=cartes[url][0], ancre=cartes[url][1]))
+            o = analyse_offre(src, url, dict(cfg, carte=cartes.get(url, ("", ""))[0], ancre=cartes.get(url, ("", ""))[1]))
         except Exception as e:
             log("  page ignorée :", url, e)
             ignores.append(url)
             continue
-        if o and cfg.get("zone_pays") and not o.pop("_bf", False):
-            o = None  # l'en-tête de la page ne cite pas le Burkina
-        elif o:
-            o.pop("_bf", None)
-        if not o or not est_vraie_offre(o) or (cfg.get("filtre_page") and not est_burkina(o)):
+        raison = ""
+        if not o:
+            raison = "page sans titre exploitable, offre fermée ou titre générique"
+        elif cfg.get("zone_pays") and not o.pop("_bf", False):
+            raison = "l'en-tête ne cite pas le Burkina : " + o["title"]
+        elif not est_vraie_offre(o):
+            raison = "titre générique : " + o["title"]
+        elif cfg.get("filtre_page") and not est_burkina(o):
+            raison = "hors Burkina : " + o["title"]
+        elif o["deadline"] and dt.date.fromisoformat(o["deadline"]) < auj:
+            raison = "date limite dépassée : " + o["title"]
+        if raison:
+            log("  écartée (" + raison + ") :", url)
             ignores.append(url)
             continue
-        if o["deadline"] and dt.date.fromisoformat(o["deadline"]) < auj:
-            ignores.append(url)
-            continue
+        o.pop("_bf", None)
         o.update({"added": auj.isoformat(), "source": cfg["nom"], "auto": True})
         nouvelles.append(o)
         log("  +", o["title"], "|", o["company"], "|", o["ville"], "|", o["contrat"], "|", o["deadline"] or "sans date")
@@ -509,6 +544,7 @@ def sans_doublons(liste):
     for o in liste:
         k = cle_doublon(o)
         if k in vus:
+            log("  doublon écarté :", o.get("title"), "|", o.get("company"))
             rejetees.append(o.get("url", ""))
             continue
         vus.add(k)
