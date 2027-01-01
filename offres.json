@@ -2,6 +2,58 @@
   "updated": "2027-01-01",
   "offres": [
     {
+      "title": "Associé(e) de programme",
+      "company": "HCR",
+      "ville": "Dori",
+      "secteur": "Autres secteurs",
+      "contrat": "Consultation",
+      "deadline": "2027-01-04",
+      "desc": "Le HCR recrute un(e) associé(e) de programme à Dori (Burkina Faso). Date limite : 4 janvier 2027.",
+      "url": "https://humanitairehub.com/emploi/associee-de-programme/",
+      "added": "2027-01-01",
+      "source": "humanitairehub.com",
+      "auto": true
+    },
+    {
+      "title": "Responsable Administration projet Liptako – Burkina Faso - H/F",
+      "company": "ALIMA (The Alliance for International Medical Action)",
+      "ville": "Burkina Faso",
+      "secteur": "Administration & Gestion",
+      "contrat": "CDD",
+      "deadline": "2027-01-12",
+      "desc": "ALIMA recrute un(e) responsable administration pour son projet Liptako au Burkina Faso. Date limite : 12 janvier 2027.",
+      "url": "https://humanitairehub.com/emploi/responsable-administration-projet-liptako-burkina-faso-h-f/",
+      "added": "2027-01-01",
+      "source": "humanitairehub.com",
+      "auto": true
+    },
+    {
+      "title": "Superviseur de Liaison Communautaire",
+      "company": "MAG (Mines Advisory Group)",
+      "ville": "Burkina Faso",
+      "secteur": "Autres secteurs",
+      "contrat": "CDD",
+      "deadline": "2027-01-05",
+      "desc": "MAG recrute au Burkina Faso un(e) superviseur(e) de liaison communautaire (éducation aux risques des engins explosifs). Date limite : 5 janvier 2027.",
+      "url": "https://humanitairehub.com/emploi/superviseur-de-liaison-communautaire/",
+      "added": "2027-01-01",
+      "source": "humanitairehub.com",
+      "auto": true
+    },
+    {
+      "title": "Manager Unité Eau Hygiène et Assainissement (WASH)",
+      "company": "World Vision International",
+      "ville": "Ouagadougou",
+      "secteur": "Autres secteurs",
+      "contrat": "CDD",
+      "deadline": "2027-01-03",
+      "desc": "World Vision recrute à Ouagadougou un manager de l’unité Eau, Hygiène et Assainissement (WASH). Date limite : 03/01/2027.",
+      "url": "https://humanitairehub.com/emploi/manager-unite-eau-hygiene-et-assainissement-wash/",
+      "added": "2027-01-01",
+      "source": "humanitairehub.com",
+      "auto": true
+    },
+    {
       "title": "People Partner",
       "company": "Wave Mobile Money",
       "ville": "Ouagadougou",
@@ -55,7 +107,7 @@
     },
     {
       "title": "Préventionniste-Formateur en santé, sécurité et environnement",
-      "company": "Nouveau SOPAMIB Boungou SA 📍 Boungou",
+      "company": "SOPAMIB Boungou SA",
       "ville": "Burkina Faso",
       "secteur": "Santé & Pharmacie",
       "contrat": "Non précisé",
@@ -68,7 +120,7 @@
     },
     {
       "title": "Cadre Comptable (F/H)",
-      "company": "Nouveau SUNU Assurances",
+      "company": "SUNU Assurances",
       "ville": "Ouagadougou",
       "secteur": "Comptabilité & Audit",
       "contrat": "Non précisé",
@@ -81,7 +133,7 @@
     },
     {
       "title": "Chargé d’Affaires Petites Entreprises",
-      "company": "Nouveau Coris Bank International",
+      "company": "Coris Bank International",
       "ville": "Burkina Faso",
       "secteur": "Autres secteurs",
       "contrat": "Non précisé",
@@ -94,7 +146,7 @@
     },
     {
       "title": "Gestionnaire Talent Acquisition",
-      "company": "Nouveau Orange",
+      "company": "Orange",
       "ville": "Ouagadougou",
       "secteur": "Administration & Gestion",
       "contrat": "Non précisé",
@@ -107,7 +159,7 @@
     },
     {
       "title": "Responsable Approvisionnement Pays (H/F)",
-      "company": "Nouveau ALIMA",
+      "company": "ALIMA",
       "ville": "Burkina Faso",
       "secteur": "Autres secteurs",
       "contrat": "CDD",
@@ -652,19 +704,6 @@
       "auto": true
     },
     {
-      "title": "Préventionniste-Formateur en Santé, Sécurité et Environnement",
-      "company": "SOPAMIB Boungou",
-      "ville": "Burkina Faso",
-      "secteur": "Santé & Pharmacie",
-      "contrat": "Non précisé",
-      "deadline": "2027-01-14",
-      "desc": "SOPAMIB Boungou SA recrute. UN (1) PRÉVENTIONNISTE-FORMATEUR EN SANTÉ, SÉCURITÉ ET ENVIRONNEMENT BUT ET OBJECTIF Rattaché au département Santé, Sécurité et...",
-      "url": "https://emploisburkina.bf/post/46105",
-      "added": "2027-01-01",
-      "source": "emploisburkina.bf",
-      "auto": true
-    },
-    {
       "title": "Caissier(ère)",
       "company": "Clinique Princesse Sarah",
       "ville": "Ouagadougou",
@@ -998,32 +1037,6 @@
       "deadline": "",
       "desc": "RECRUTEMENT SUNU Assurances IARD Burkina Faso Cadre Comptable (F/H) Ouagadougou / Burkina Faso Sous la supervision du Chef du Département Comptabilité, ass...",
       "url": "https://emploisburkina.bf/post/46108",
-      "added": "2027-01-01",
-      "source": "emploisburkina.bf",
-      "auto": true
-    },
-    {
-      "title": "Chargé d’Affaires Petites Entreprises",
-      "company": "Coris Bank",
-      "ville": "Burkina Faso",
-      "secteur": "Autres secteurs",
-      "contrat": "Non précisé",
-      "deadline": "",
-      "desc": "Coris Bank SA recrute Un (01) Chargé d’Affaires Petites Entreprises Burkina Faso Description de l'emploi 1- Conditions de participation (profil, qualificat...",
-      "url": "https://emploisburkina.bf/post/46095",
-      "added": "2027-01-01",
-      "source": "emploisburkina.bf",
-      "auto": true
-    },
-    {
-      "title": "Gestionnaire Talent Acquisition",
-      "company": "Orange Burkina",
-      "ville": "Burkina Faso",
-      "secteur": "Administration & Gestion",
-      "contrat": "Non précisé",
-      "deadline": "",
-      "desc": "Orange Burkina Recrute Vous êtes un professionnel des RH passionné par le recrutement et la gestion des talents ? Cette opportunité est pour vous ! Orange...",
-      "url": "https://emploisburkina.bf/post/46064",
       "added": "2027-01-01",
       "source": "emploisburkina.bf",
       "auto": true
@@ -1402,7 +1415,10 @@
     "https://criburkina.com/offredetail/294",
     "https://criburkina.com/offredetail/293",
     "https://emploisburkina.bf/post/34769",
-    "https://emploisburkina.bf/post/32375"
+    "https://emploisburkina.bf/post/32375",
+    "https://emploisburkina.bf/post/46105",
+    "https://emploisburkina.bf/post/46095",
+    "https://emploisburkina.bf/post/46064"
   ],
   "collecte": 6
 }
