@@ -25,12 +25,12 @@ SOURCE = "emploisburkina.bf"
 #   filtre_page  : vérifie sur la page de l'offre qu'une ville du Burkina est citée
 SOURCES = [
     {"nom": "bfemploi.com", "base": "https://www.bfemploi.com",
-     "listes": ["/emplois-annonces.html", "/"], "lien": r"/annonce-details-\d+\.html",
+     "listes": ["/emplois-annonces.html", "/", "/annonce-details-3946.html"], "lien": r"annonce-details-\d+\.html",
      "filtre_liste": True, "filtre_page": False, "societe": "", "site_re": r"bf\s*emploi"},
     {"nom": "humanitairehub.com", "base": "https://humanitairehub.com",
      "listes": ["/offres-emploi/", "/offres-emploi/?pg=2", "/offres-emploi/?pg=3", "/offres-emploi/?pg=4",
                 "/offres-emploi/?pg=5", "/offres-emploi/?pg=6", "/offres-emploi/?pg=7"],
-     "lien": r"/emploi/[^/\"'\s?#]+/", "filtre_liste": True, "filtre_page": False, "societe": "",
+     "lien": r"/emploi/[^/\"'\s?#]+/", "filtre_liste": True, "filtre_page": False, "societe": "", "societe_liste": True, "contrat_page": False,
      "site_re": r"humanitaire\s*hub"},
     {"nom": "criburkina.com", "base": "https://criburkina.com",
      "listes": ["/", "/?of=2", "/?of=3"], "lien": r"/offredetail/\d+",
@@ -42,6 +42,7 @@ SOURCES = [
      "site_re": r"ici[\s\-]*(?:pe|partenaire)"},
 ]
 ACTIVES = {"emploisburkina.bf"} | {c["nom"] for c in SOURCES}
+VERSION_COLLECTE = 3
 MAX_PAR_SOURCE = 10     # pages d'offres lues par source et par passage
 BURKINA_RE = re.compile(r"burkina|ouagadougou|bobo|koudougou|ouahigouya|banfora|fada|dédougou|dedougou|tenkodogo|kaya\b|gaoua|ziniar", re.I)
 UA = "AS-Jobs-BF/1.0 (+https://as-jobs.netlify.app; as.jobsbf@gmail.com)"
@@ -233,15 +234,21 @@ def analyse_offre(html_src, url, cfg=None):
     texte = "\n".join(lignes)
 
     brut = p.meta.get("og:title") or p.h1.strip() or p.titre_doc.strip()
+    site_re = cfg.get("site_re")
+    if site_re and re.fullmatch(r"\W*(?:" + site_re + r")\W*", brut or "", re.I):  # titre de page = nom du site
+        brut = p.h1.strip() or cfg.get("ancre", "")
+        if re.fullmatch(r"\W*(?:" + site_re + r")\W*", brut or "", re.I):
+            brut = cfg.get("ancre", "")
+    brut = re.sub(r"\s*[-–]\s*Offre d.emploi\b.*$", "", brut, flags=re.I).strip()
     brut = re.sub(r"\s*[|\-–]\s*(emplois?\s*burkina.*)$", "", brut, flags=re.I).strip()
     if cfg.get("site_re"):  # retire le nom du site à la fin du titre
         brut = re.sub(r"\s*[|\-–—:]\s*[^|\-–—:]{0,40}" + cfg["site_re"] + r".*$", "", brut, flags=re.I).strip()
     if not brut:
         return None
-    if re.match(r"^\s*(?:\d+\s+)?offres?\s+d.emploi", brut, re.I):
+    if re.match(r"^\s*(?:\d+\s+)?offres?\s+d.emploi", brut, re.I) or re.fullmatch(r"\W*(?:plusieurs\s+)?postes?\W*", brut, re.I):
         return None
     tete = "\n".join(lignes[:80]).lower()
-    if re.search(r"offre\s+(?:clôturée|cloturée|expirée|fermée|terminée)|poste\s+pourvu|candidatures?\s+(?:closes|clôturées)|\bclôturé\b", tete):
+    if re.search(r"offre\s+(?:clôturée|cloturée|expirée|fermée|terminée)|poste\s+pourvu|candidatures?\s+(?:sont\s+)?(?:actuellement\s+)?(?:closes|clôturées|fermées)|\bclôturé\b", tete):
         return None
     m = re.match(r"^(.*?)\s+recrute(?:nt)?\s+(?:un\(e\)|une|un|des|deux|trois|quatre|cinq|\d+)?\s*(.+)$", brut, re.I)
     if m and len(m.group(1)) > 1:
@@ -255,17 +262,33 @@ def analyse_offre(html_src, url, cfg=None):
         m3 = re.search(r"^.*(?:\(\d{2,3}\)|[–—])\s*(?:un(?:e)?\s+)?(.{5,})$", brut)
         if m3:
             titre = m3.group(1).strip()
+    if titre.isupper():  # titres tout en majuscules (ICI-PE) : « UN INGENIEUR D'AFFAIRE (H/F) »
+        titre = re.sub(r"^(?:un|une)\s+", "", titre, flags=re.I).capitalize()
+    if not societe and cfg.get("societe_liste") and cfg.get("carte"):
+        carte, ancre = cfg["carte"], cfg.get("ancre") or titre
+        i = carte.find(ancre)
+        reste = carte[i + len(ancre):] if i >= 0 else ""
+        cut = re.search(BURKINA_RE.pattern + r"|\bJ-\d+", reste, re.I)
+        cand = (reste[:cut.start()] if cut else "").strip(" ,-·|")
+        if 2 <= len(cand) <= 60:
+            societe = cand
     titre = titre[:1].upper() + titre[1:]
     societe = societe or cfg.get("societe") or "Non précisé"
 
     limite = None
-    m = re.search(r"(?:date\s+limite|date\s+de\s+cl[ôo]ture|cl[ôo]ture|expire\s+le|avant\s+le|dépôt\s+des\s+candidatures)[^0-9\n]{0,40}?((?:\d{1,2}(?:er)?\s+[a-zéèêûôîàç]+\.?\s+\d{4})|(?:\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4}))", texte, re.I)
+    m = re.search(r"(?:date\s+limite|deadline|date\s+de\s+cl[ôo]ture|cl[ôo]ture|expire\s+le|avant\s+le|au\s+plus\s+tard\s+le|jusqu.au|dépôt\s+des\s+candidatures|limite\s+de\s+(?:réception|dépôt))[^0-9\n]{0,40}?((?:\d{1,2}(?:er)?\s+[a-zéèêûôîàç]+\.?\s+\d{4})|(?:\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4}))", texte, re.I)
     if m:
         limite = date_fr(m.group(1))
+    if not limite:
+        m = re.search(r"candidatures?[^\n]{0,120}?(\d{1,2}(?:er)?\s+[a-zéèêûôîàç]+\.?\s+\d{4})", texte, re.I)
+        if m:
+            limite = date_fr(m.group(1))
 
     contrat = "Non précisé"
     m = re.search(r"Contrat\s*:?\s*([^\n]{2,45})", texte)
-    zone = (m.group(1) if m else "") + " " + brut + " " + texte[:1800]
+    zone = (m.group(1) if m else "") + " " + brut + " " + (cfg.get("carte", "")[:300] if cfg else "")
+    if cfg.get("contrat_page", True):  # le bloc « En bref » / les libellés sont en tête de page
+        zone += " " + texte[:1800]
     for motif, nom in [(r"indétermin", "CDI"), (r"\bcdi\b", "CDI"), (r"détermin", "CDD"), (r"\bcdd\b", "CDD"),
                        (r"\bstage", "Stage"), (r"int[ée]rim", "Intérim"), (r"consultan|consultation", "Consultation"),
                        (r"temps partiel", "Temps partiel"), (r"temps plein", "Temps plein")]:
@@ -346,17 +369,21 @@ def liens_liste(cfg):
             if echecs >= ECHECS_MAX:
                 break
             continue
-        hrefs = [(m.start(), m.group(1)) for m in re.finditer(r"href=[\"']([^\"']+)[\"']", src)]
-        hrefs = [(pos, h) for pos, h in hrefs if motif.search(h)]
-        for k, (pos, h) in enumerate(hrefs):
+        hrefs = [(m.start(), m.group(1), texte_brut(m.group(2)))
+                 for m in re.finditer(r"<a\b[^>]*?href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", src, re.S | re.I)]
+        hrefs = [x for x in hrefs if motif.search(x[1])]
+        log(f"  liste {chemin} : {len(src)} octets, {len(hrefs)} lien(s) d'offre")
+        for k, (pos, h, ancre) in enumerate(hrefs):
             fin = hrefs[k + 1][0] if k + 1 < len(hrefs) else pos + 1500
             carte = texte_brut(src[pos:min(fin, pos + 3000)])
             url = (base + h if h.startswith("/") and not h.startswith("//") else urllib.parse.urljoin(base + "/", h)).split("#")[0]
             if url not in trouves:
-                trouves[url] = ""
+                trouves[url] = ["", ""]
                 ordre.append(url)
-            trouves[url] += " " + carte
-    return [(u, trouves[u]) for u in ordre]
+            trouves[url][0] += " " + carte
+            if len(ancre) > len(trouves[url][1]):
+                trouves[url][1] = ancre
+    return [(u, trouves[u][0], trouves[u][1]) for u in ordre]
 
 
 def est_burkina(o):
@@ -369,8 +396,9 @@ def collecte_source(cfg, connues, ignores, auj):
         log(f"[{cfg['nom']}] aucune offre repérée (site injoignable ou page différente).")
         return []
     if cfg.get("filtre_liste"):
-        liens = [(u, t) for u, t in liens if BURKINA_RE.search(t)]
-    candidats = [u for u, _ in liens if u not in connues][:MAX_PAR_SOURCE]
+        liens = [x for x in liens if BURKINA_RE.search(x[1])]
+    cartes = {u: (t, an) for u, t, an in liens}
+    candidats = [u for u, _, _ in liens if u not in connues][:MAX_PAR_SOURCE]
     log(f"[{cfg['nom']}] {len(liens)} offre(s) pour le Burkina repérée(s), {len(candidats)} nouvelle(s) à lire.")
     nouvelles, echecs = [], 0
     for url in candidats:
@@ -383,7 +411,7 @@ def collecte_source(cfg, connues, ignores, auj):
             continue
         echecs = 0
         try:
-            o = analyse_offre(src, url, cfg)
+            o = analyse_offre(src, url, dict(cfg, carte=cartes[url][0], ancre=cartes[url][1]))
         except Exception as e:
             log("  page ignorée :", url, e)
             ignores.append(url)
@@ -403,6 +431,8 @@ def collecte_source(cfg, connues, ignores, auj):
 # ------------------------------------------------------------------ fusion
 def est_vraie_offre(o):
     t = (o.get("title") or "").lower()
+    if re.fullmatch(r"\W*(?:plusieurs\s+)?postes?\W*|\W*cri\s*burkina\W*", t):
+        return False
     if not t or t.startswith("emplois burkina") or "offres d'emploi" in t or "offres d’emploi" in t:
         return False
     if (o.get("company") or "").lower() in ("toutes les entreprises",):
@@ -455,6 +485,13 @@ def main():
     except (OSError, ValueError):
         data = {"updated": "", "offres": []}
     offres = data.get("offres", [])
+    avant = json.dumps([offres, list(data.get("ignores", [])), data.get("collecte")], ensure_ascii=False, sort_keys=True)
+    if (data.get("collecte") or 0) < VERSION_COLLECTE:
+        # nouvelle version du collecteur : on relit les offres des sources récentes avec les règles corrigées
+        refaire = {"criburkina.com", "ici-pe.com", "humanitairehub.com", "bfemploi.com"}
+        offres = [o for o in offres if not (o.get("auto") and o.get("source") in refaire)]
+        data["ignores"] = [u for u in data.get("ignores", []) if not any(h in u for h in refaire)]
+        data["collecte"] = VERSION_COLLECTE
 
     manuelles = [o for o in offres if not o.get("auto") and garder_manuelle(o, auj)]
     anciennes = [o for o in offres if o.get("auto") and active(o, auj) and est_vraie_offre(o)]
@@ -475,8 +512,7 @@ def main():
     ignores += [u for u in doublons if u and u not in ignores]
     resultat = automatiques + manuelles
     ignores = ignores[-IGNORES_MAX:]
-    apres = json.dumps([resultat, ignores], ensure_ascii=False, sort_keys=True)
-    avant = json.dumps([offres, list(data.get("ignores", []))], ensure_ascii=False, sort_keys=True)
+    apres = json.dumps([resultat, ignores, data.get("collecte")], ensure_ascii=False, sort_keys=True)
     if apres == avant:
         log("Aucun changement.")
         return 0
