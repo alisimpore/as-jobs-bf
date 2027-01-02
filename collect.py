@@ -362,8 +362,24 @@ def analyse_offre(html_src, url, cfg=None):
     if len(desc) > 280:
         desc = desc[:277].rsplit(" ", 1)[0] + "…"
 
+    publiee = None
+    m = re.search(r"(?:publi[ée]e?|post[ée]e?|mise?\s+en\s+ligne|date\s+de\s+publication|date\s+de\s+parution)(?:\s+(?:le|en\s+ligne\s+le))?[^0-9\n]{0,25}?((?:\d{1,2}(?:er)?\s+[a-zéèêûôîàç]+\.?\s+\d{4})|(?:\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4}))", texte, re.I)
+    if m:
+        publiee = date_fr(m.group(1))
+    if not publiee:
+        m = re.search(r'(?:article:published_time|datePublished|datePosted)["\'\s:=content]+(\d{4})-(\d{2})-(\d{2})', html_src)
+        if m:
+            try:
+                publiee = dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            except ValueError:
+                publiee = None
+    if publiee and publiee > dt.date.today():
+        publiee = None
+
     o = {"title": titre, "company": societe, "ville": ville, "secteur": secteur, "contrat": contrat,
          "deadline": limite.isoformat() if limite else "", "desc": desc or titre, "url": url}
+    if publiee:
+        o["published"] = publiee.isoformat()
     if cfg.get("zone_pays"):  # le pays figure dans l'en-tête de l'offre, juste sous le titre
         o["_bf"] = bool(BURKINA_RE.search(" ".join(lignes[debut: debut + 15])))
     return o
